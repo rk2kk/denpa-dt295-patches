@@ -133,10 +133,10 @@ index 00000000..d4c0bc29
 +- 「適用中」が `(不明)` のときはコピーしない。環境変数の URL はパースしてから使う (`#pair=` やカンマを送らない)
 +- 平文 http はこのパッチを適用した denpa だけが受け付ける (上流エージェントは TLS 必須のまま)
 diff --git a/docs/agent.md b/docs/agent.md
-index 7e47767d..6d90983b 100644
+index 48367a09..7ab25dfc 100644
 --- a/docs/agent.md
 +++ b/docs/agent.md
-@@ -1489,6 +1489,7 @@ denpa の `ServiceFilter` とブラウザの `PesDemuxer` もカウンタを見
+@@ -1525,6 +1525,7 @@ denpa の `ServiceFilter` とブラウザの `PesDemuxer` もカウンタを見
  エージェントの API (`AGENT_PORT`、25252) は **HTTPS だけ**で、**組んだ denpa しか通しません**
  (`agent/Denpa.Agent/AgentTls.cs`)。`/denpa/stream` は復号済みの TS をそのまま返し、`/denpa/card` はカード ID を返すので、
  届いた人を誰でも通すわけにはいきません。平文の HTTP は残していません (切り替える設定もありません)。
@@ -145,10 +145,10 @@ index 7e47767d..6d90983b 100644
  
  - **お互いを証明書で確かめます。** エージェントは自分の鍵と自己署名の証明書を持ち、denpa にもクライアント証明書を求めます。
 diff --git a/docs/config.md b/docs/config.md
-index 0f79005c..e54a425d 100644
+index 8203ccf9..af8e2ed5 100644
 --- a/docs/config.md
 +++ b/docs/config.md
-@@ -8,12 +8,13 @@ Helm では `charts/denpa/values.yaml` のキーで渡します。チューナ
+@@ -9,12 +9,13 @@ Helm では `charts/denpa/values.yaml` のキーで渡します。チューナ
  
  | 変数                                    | 既定値                                         | 説明                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
  | --------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -163,7 +163,7 @@ index 0f79005c..e54a425d 100644
  | `MPEG2_DIR`                             | `/opt/denpa/mpeg2`                             | ブラウザへ配る MPEG-2・AAC・Opus のデコーダ (WASM) の置き場。変換せずに観るライブと録画、互換モードの音で使う。イメージの `mpeg2wasm` 段が置き、Mac と Windows はインストーラが、Android はアプリが配布物の中を指す。無ければこの方式は使えず、エンコードしたものに戻る ([stream.md](stream.md#放送そのままmpeg-2を送る))                                                                                                                                                                                                                                                                                                                                                |
  | `FONT_DIR`                              | `/usr/share/denpa-font`                        | データ放送・字幕を描く字 (Denpa Font) の置き場。`/api/font/` が配る。イメージの `denpa-font` 段が置き、Mac は install.sh、Windows は install.ps1、Android はアプリが配布物の中を指す。無ければ 404 を返し、画面は端末の字で描く                                                                                                                                                                                                                                                                                                                                                                                                                                          |
  | `DENPA_VERSION`                         | `dev`                                          | 動いているバージョン。リリースのイメージ (`.github/release.Dockerfile`) と、Mac・Windows のインストーラが書く起動スクリプト、Android のリリースの APK にだけ入る。`dev` なら新しいバージョンの通知を出さない                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-@@ -126,7 +127,7 @@ Helm では `charts/denpa/values.yaml` のキーで渡します。チューナ
+@@ -140,7 +141,7 @@ Helm では `charts/denpa/values.yaml` のキーで渡します。チューナ
  **denpa とエージェントは HTTPS で繋ぎ、エージェントは合言葉で組んだ denpa にしか答えなくなりました** ([agent.md](agent.md#denpa-とは-tls-で組む))。
  平文の HTTP は残していないので、denpa とエージェントは同じバージョンに上げます。
  
@@ -173,7 +173,7 @@ index 0f79005c..e54a425d 100644
    ([作り方](install.md#docker-compose-を手で置く))。無いと compose は止まる
  - Linux・Mac・Windows のインストーラは流し直せば合言葉を作って両方に渡す。`denpa-aio` と Helm の `charts/denpa` は何もしなくてよい。
 diff --git a/src/lib/components/player/settings.ts b/src/lib/components/player/settings.ts
-index 0c1fce22..d4217006 100644
+index 3c43aadb..68b59283 100644
 --- a/src/lib/components/player/settings.ts
 +++ b/src/lib/components/player/settings.ts
 @@ -95,6 +95,10 @@ export function liveCodecs(opts: {
@@ -207,8 +207,26 @@ index 0c1fce22..d4217006 100644
        else if (key === AUTO) opts.onselect("auto");
        else opts.onselect(key as LiveChoice);
      },
+@@ -354,6 +367,7 @@ export function liveCodec(
+     unavailable: LiveCodec[];
+     setChoice: (choice: LiveChoice) => void;
+   },
++  tuner?: { preset: string; presets: readonly { id: string; label: string }[]; onpreset: (id: string) => void },
+ ): SettingChoice {
+   return liveCodecs({
+     icon,
+@@ -364,6 +378,9 @@ export function liveCodec(
+     broadcast: player.broadcast,
+     unavailable: player.unavailable,
+     onselect: (next) => player.setChoice(next),
++    ...(tuner
++      ? { preset: tuner.preset, presets: tuner.presets, onpreset: tuner.onpreset }
++      : {}),
+   });
+ }
+ 
 diff --git a/src/lib/live.ts b/src/lib/live.ts
-index 65f3d742..3353009b 100644
+index 75da065a..4f78f85f 100644
 --- a/src/lib/live.ts
 +++ b/src/lib/live.ts
 @@ -92,6 +92,20 @@ export function mseType(
@@ -273,7 +291,7 @@ index 034ae1d7..ba285c65 100644
    });
  });
 diff --git a/src/lib/server/agent-client.ts b/src/lib/server/agent-client.ts
-index 0905aee9..36f9c48f 100644
+index 3e229fc9..1b34cfb7 100644
 --- a/src/lib/server/agent-client.ts
 +++ b/src/lib/server/agent-client.ts
 @@ -318,7 +318,14 @@ export async function fetchAgent(
@@ -339,7 +357,7 @@ index 27b5f107..a022bb56 100644
      } finally {
        console.error = real;
 diff --git a/src/lib/server/agents.ts b/src/lib/server/agents.ts
-index 1b8edfe3..bdfc2519 100644
+index d99e5040..7ac413ed 100644
 --- a/src/lib/server/agents.ts
 +++ b/src/lib/server/agents.ts
 @@ -37,9 +37,9 @@ export function parseAgentUrl(raw: string): AgentTarget {
@@ -355,10 +373,10 @@ index 1b8edfe3..bdfc2519 100644
    }
    const url = URL.parse(base);
 diff --git a/src/lib/server/captions.test.ts b/src/lib/server/captions.test.ts
-index 3c6b2663..a1ea49f4 100644
+index b34a8da0..5ceb8ce2 100644
 --- a/src/lib/server/captions.test.ts
 +++ b/src/lib/server/captions.test.ts
-@@ -40,7 +40,7 @@ describe("字幕の取り出し方", () => {
+@@ -45,7 +45,7 @@ describe("字幕の取り出し方", () => {
    /** 字幕はデコードせずに写す (`S_ARIBSUB`)。デコードするのは denpa なので、ffmpeg に字幕のデコーダは要らない */
    test("デコードせずに写す", () => {
      const args = captionOutput("0:p:1024", 0);
@@ -367,7 +385,7 @@ index 3c6b2663..a1ea49f4 100644
      expect(args).not.toContain("-sub_type");
      expect(args).not.toContain("-filter_complex");
    });
-@@ -89,7 +89,7 @@ describe("放送そのままの経路の字幕", () => {
+@@ -94,7 +94,7 @@ describe("放送そのままの経路の字幕", () => {
      // 出力はエンコードの経路と同じ (Matroska を 3 番目の出力へ)
      expect(args.slice(-2)).toEqual(["matroska", "pipe:3"]);
      // 字幕はデコードせずに写す (デコードするのは denpa)。字幕を描く指定は要らない
@@ -377,10 +395,10 @@ index 3c6b2663..a1ea49f4 100644
    });
  
 diff --git a/src/lib/server/captions.ts b/src/lib/server/captions.ts
-index 1d5bef5b..cde63839 100644
+index f5d7bc0f..4f9d94a5 100644
 --- a/src/lib/server/captions.ts
 +++ b/src/lib/server/captions.ts
-@@ -91,7 +91,7 @@ export function captionOutput(
+@@ -87,7 +87,7 @@ export function captionOutput(
  ): string[] {
    return [
      "-map",
@@ -389,7 +407,7 @@ index 1d5bef5b..cde63839 100644
      "-c:s",
      "copy",
      "-cluster_time_limit",
-@@ -100,6 +100,9 @@ export function captionOutput(
+@@ -96,6 +96,9 @@ export function captionOutput(
      "1",
      "-flush_packets",
      "1",
@@ -400,31 +418,27 @@ index 1d5bef5b..cde63839 100644
      "matroska",
      out,
 diff --git a/src/lib/server/config.ts b/src/lib/server/config.ts
-index f1033ad8..588b2b5f 100644
+index d7d52fc6..08c54ea6 100644
 --- a/src/lib/server/config.ts
 +++ b/src/lib/server/config.ts
-@@ -122,6 +122,16 @@ export const config = {
+@@ -164,6 +164,12 @@ export const config = {
     */
-   encodeMaxAttempts: num("ENCODE_MAX_ATTEMPTS", 5),
+   encodeMaxAttempts: num("ENCODE_MAX_ATTEMPTS", 5, { min: 1, integer: true }),
    ffprobe: str("FFPROBE", "/usr/local/bin/ffprobe"),
 +  /**
-+   * ライブで、チューナーが既に H.264 を作っているなら**映像を再エンコードせずに写す**。
-+   *
-+   * 既定は off。on にすると、チューナー側がオンボード変換しているときだけ
-+   * `-c:v copy` で通す (`server/live.ts` の `tunerTranscoding`)。
-+   * 変換していない (放送そのままの MPEG-2) ときは今までどおりエンコードする —
-+   * MSE は MPEG-2 を受け取れないため。**音声は写さない** (AAC を写すと
-+   * `esds` に AudioSpecificConfig が入らず MSE が拒否する)
++   * ライブで、チューナーが既に H.264 を作っているなら映像を再エンコードせずに写す。
++   * 既定は off。on にするとチューナー側がオンボード変換しているときだけ `-c:v copy`
++   * で通す (server/live.ts の tunerTranscoding)。MPEG-2 は今までどおりエンコードする。
 +   */
 +  liveCopy: bool("DENPA_LIVE_COPY", false),
    /**
     * GPU のデバイスを探すパターン (最後の段に `*`)。当たったデバイスを全部試して、VA-API が
     * 初期化できたものでエンコードする (server/hwenc.ts)。Pod / コンテナに `/dev/dri` を
 diff --git a/src/lib/server/live.test.ts b/src/lib/server/live.test.ts
-index 3f769d5b..f6ec2f37 100644
+index 9edd8037..3548d5cb 100644
 --- a/src/lib/server/live.test.ts
 +++ b/src/lib/server/live.test.ts
-@@ -242,7 +242,7 @@ describe("ライブのエンコード方法", () => {
+@@ -243,7 +243,7 @@ describe("ライブのエンコード方法", () => {
      // 映像の出力が先。字幕はそのあと
      expect(args.indexOf("pipe:1")).toBeLessThan(args.indexOf("pipe:3"));
      // 字幕はデコードせずに写す。描く指定 (-sub_type) も要らない
@@ -433,7 +447,7 @@ index 3f769d5b..f6ec2f37 100644
      expect(args).not.toContain("-sub_type");
    });
  
-@@ -264,7 +264,7 @@ describe("ライブのエンコード方法", () => {
+@@ -265,7 +265,7 @@ describe("ライブのエンコード方法", () => {
    /** **言語が複数ある放送**では 2 本目を選べる */
    test("何本目の字幕かを選べる", () => {
      expect(encodeArgs(1024, stereo, "h264", 1).join(" ")).toContain(
@@ -442,7 +456,7 @@ index 3f769d5b..f6ec2f37 100644
      );
    });
  
-@@ -346,6 +346,103 @@ describe("エンコード方式を選ぶ", () => {
+@@ -347,6 +347,103 @@ describe("エンコード方式を選ぶ", () => {
    });
  });
  
@@ -546,7 +560,7 @@ index 3f769d5b..f6ec2f37 100644
  /**
   * **AV1 と組むときは Opus。**
   *
-@@ -591,6 +688,7 @@ describe("音声だけのエンコード方式 (外から使う API の ?audio=o
+@@ -592,6 +689,7 @@ describe("音声だけのエンコード方式 (外から使う API の ?audio=o
        "pipe:3",
        "ts",
        "mpeg2",
@@ -554,7 +568,7 @@ index 3f769d5b..f6ec2f37 100644
        true,
      );
      expect(args).not.toContain("pipe:0");
-@@ -688,7 +786,7 @@ describe("GPU でエンコードする", () => {
+@@ -689,7 +787,7 @@ describe("GPU でエンコードする", () => {
    test("字幕の出力・コマ数の上限・音声はソフトウェアのときと同じ", () => {
      for (const args of [encodeOnly(), full()]) {
        expect(args[args.indexOf("-fpsmax") + 1]).toBe("60000/1001");
@@ -564,10 +578,10 @@ index 3f769d5b..f6ec2f37 100644
        expect(args.join(" ")).toContain("-c:a aac");
      }
 diff --git a/src/lib/server/live.ts b/src/lib/server/live.ts
-index 4948b141..e5f9f714 100644
+index 3d7ed5c1..95378fda 100644
 --- a/src/lib/server/live.ts
 +++ b/src/lib/server/live.ts
-@@ -112,6 +112,7 @@ import {
+@@ -120,6 +120,7 @@ import {
    tsFileHead,
  } from "./chase";
  import { config } from "./config";
@@ -575,7 +589,7 @@ index 4948b141..e5f9f714 100644
  import { scrambledLiveNotice } from "./contracts";
  import { AutoStartWatch, DataBroadcast } from "./databroadcast";
  import { orm } from "./db";
-@@ -315,19 +316,24 @@ export function encodeArgs(
+@@ -331,19 +332,24 @@ export function encodeArgs(
    side = "pipe:3",
    transport: Transport = "ts",
    video: BroadcastCodec = broadcastCodec(transport),
@@ -606,7 +620,7 @@ index 4948b141..e5f9f714 100644
    // 4K の局の fMP4 には番組の番号が無い (局は 1 つだけ)
    const from = uhd ? "0" : programSpec(program);
    return [
-@@ -337,6 +343,11 @@ export function encodeArgs(
+@@ -353,6 +359,11 @@ export function encodeArgs(
      // 数字の進み具合だけ止める。`-loglevel` は下げられない (上の説明)
      "-nostats",
      // `-fflags nobuffer` は付けない。解析の間に読んだ I フレームを捨てて次の GOP を待つ (上の説明)
@@ -618,7 +632,7 @@ index 4948b141..e5f9f714 100644
      // 1 局に絞ってあるが、字幕まで見つけさせるぶん要る (上の説明)。映像を写すときは多く読む (`HEVC_COPY_PROBE`)
      "-probesize",
      copy ? HEVC_COPY_PROBE : "100000",
-@@ -453,6 +464,37 @@ export function copiesVideo(
+@@ -469,6 +480,37 @@ export function copiesVideo(
    return transport === "ts" && video === "hevc" && codec === "hevc";
  }
  
@@ -656,7 +670,7 @@ index 4948b141..e5f9f714 100644
  /**
   * **TS に HEVC を入れて送る 4K の局の `hevc`。映像はエンコードせずに写す** (docs/stream.md「TS で送る 4K の局」)。
   * コンテナ内のタグは `hvc1` (Safari は `hev1` を受け取らない)。音声は AAC の LATM で、MSE は受け取らないので
-@@ -464,6 +506,17 @@ const HEVC_COPY: { input: string[]; filter: string; encoder: string[] } = {
+@@ -484,6 +526,17 @@ export const HEVC_COPY: {
    encoder: ["-c:v", "copy", "-tag:v", "hvc1"],
  };
  
@@ -674,7 +688,7 @@ index 4948b141..e5f9f714 100644
  /**
   * 映像を写すときの `-probesize` (バイト)。ffmpeg の既定と同じ 5MB。
   * 写すときは、mp4 のマルチプレクサが映像の大きさと VPS・SPS・PPS (`hvcC`) を読んでから書き始める必要がある。
-@@ -2264,7 +2317,19 @@ class Session {
+@@ -2328,7 +2381,19 @@ class Session {
          this.produced = false;
          this.busy = false;
          this.noMedia = null;
@@ -695,7 +709,7 @@ index 4948b141..e5f9f714 100644
          this.software = hw === null && !this.copied;
          // 遅れと速さは ffmpeg ごとに数え直す (前の ffmpeg の遅れと、起こし直した直後の速さを合わせない)
          this.lag.reset();
-@@ -2293,6 +2358,7 @@ class Session {
+@@ -2357,6 +2422,7 @@ class Session {
                side?.url,
                this.transport,
                video,
@@ -841,7 +855,7 @@ index 00000000..60853ffa
 +  }
 +}
 diff --git a/src/routes/live/+page.svelte b/src/routes/live/+page.svelte
-index d80ff48f..88de0e80 100644
+index 27ebeba3..f184b05f 100644
 --- a/src/routes/live/+page.svelte
 +++ b/src/routes/live/+page.svelte
 @@ -1,4 +1,5 @@
@@ -850,15 +864,15 @@ index d80ff48f..88de0e80 100644
    import { onMount, tick, untrack } from "svelte";
    import { MediaQuery } from "svelte/reactivity";
  
-@@ -84,6 +85,7 @@
+@@ -82,6 +83,7 @@
    import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
    import { livePlayer } from "#lib/live-player.svelte.js";
    import { liveUpdates } from "#lib/live-updates.svelte.js";
 +  import { LIVE_TUNER_PRESETS } from "#lib/live.js";
    import type { HybridcastLink } from "#lib/live.js";
-   import { separateLiveAudio } from "#lib/native-audio-choice.js";
-   import { recordNotice } from "#lib/record-notice.js";
-@@ -296,7 +298,45 @@
+   import { fixedMediaVolume, tapSilent } from "#lib/native-audio-choice.js";
+   import { BRIEF_NOTE, Note } from "#lib/player/notes.svelte.js";
+@@ -307,7 +309,45 @@
    }
  
    /** 一覧の各行。開いたときに、いま映している局まで送る (局が 100 を超えると画面の外のほうが普通) */
@@ -905,15 +919,16 @@ index d80ff48f..88de0e80 100644
    /** 一覧そのもの。送るのはこの中だけ (下の説明) */
    let list = $state<HTMLElement | null>(null);
    /** 一度送った一覧は、あとは触らない。見ている途中で勝手に動くと邪魔になる (詳細を閉じるなどで作り直した一覧は先頭からなので、また送る) */
-@@ -870,6 +910,11 @@
-                 broadcast: player.broadcast,
-                 unavailable: player.unavailable,
-                 onselect: (next) => player.setChoice(next),
+@@ -897,7 +937,11 @@
+                     down: jikkyo.down,
+                   }
+                 : undefined}
+-              codec={liveCodec(CODEC, player)}
++              codec={liveCodec(CODEC, player, {
 +                preset: tunerPresetId,
 +                presets: LIVE_TUNER_PRESETS,
-+                onpreset: (id) => {
-+                  void selectTunerPreset(id);
-+                },
-               })}
++                onpreset: (id) => { void selectTunerPreset(id); },
++              })}
                audio={liveAudio(AUDIO, player)}
                subtitle={liveSubtitle(CAPTION, player)}
+             />
