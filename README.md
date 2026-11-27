@@ -22,6 +22,20 @@ denpa の頻繁なアップデートに追従しやすくする。
 | パッチ | 内容 |
 |---|---|
 | `0001-dt295-customizations.patch` | DT295 向けの全改造（下記） |
+| `0002-channel-remap.patch` | 局名の読み替え (`DENPA_CHANNEL_REMAP`)。denpa 側の局名をエージェント向けに変換する。REGZA / t-agent のように NIT を読めず BS/CS をリモコンキー形式で公開するエージェントに必要 |
+
+### 局名の読み替え (0002)
+
+denpa が NIT から作る BS/CS の局名 (中継器:TSID、例 `BS15:16625`) を、
+エージェントが公開する名前 (リモコンキー等、例 `BS101`) へ変換する。
+環境変数 `DENPA_CHANNEL_REMAP` に `type/元>type/先` をカンマ区切りで書く。
+
+```
+DENPA_CHANNEL_REMAP=BS/BS15:16625>BS/BS101,BS/BS01>BS/BS151,BS/BS03>BS/BS191,CS/CS02>CS/CS055,CS/CS04>CS/CS161,CS/CS08>CS/CS218
+```
+
+denpa 側の局・番組表・予約はそのままで、エージェントへ渡す `/denpa/stream` の
+`type` / `channel` だけを書き換える。値が不正なら起動を拒否する。
 
 1 枚の統合パッチに含まれる論点：
 
