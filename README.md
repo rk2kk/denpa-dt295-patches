@@ -21,8 +21,12 @@ denpa の頻繁なアップデートに追従しやすくする。
 
 | パッチ | 内容 |
 |---|---|
-| `0001-dt295-customizations.patch` | DT295 向けの全改造（下記） |
-| `0002-channel-remap.patch` | 局名の読み替え (`DENPA_CHANNEL_REMAP`)。denpa 側の局名をエージェント向けに変換する。REGZA / t-agent のように NIT を読めず BS/CS をリモコンキー形式で公開するエージェントに必要 |
+| `0001-denpa-multiagent.patch` | 複数エージェント対応（平文 http 許可 / 平文では TLS ペアリングをスキップ / CS network_id 7→6 正規化）。再生 UI は上流標準。
+
+### 廃止したパッチ
+
+- `0001-dt295-customizations.patch` — 再生 UI の画質プリセット改造。標準化に伴い削除。
+- `0002-channel-remap.patch` — `DENPA_CHANNEL_REMAP` による局名読み替え。DT295 公式エージェントが実局名を扱えるため不要。
 
 ### 局名の読み替え (0002)
 

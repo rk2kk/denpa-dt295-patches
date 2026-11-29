@@ -1,0 +1,231 @@
+diff --git a/src/lib/server/agent-client.test.ts b/src/lib/server/agent-client.test.ts
+index 034ae1d7..d5d65ee8 100644
+--- a/src/lib/server/agent-client.test.ts
++++ b/src/lib/server/agent-client.test.ts
+@@ -12,6 +12,7 @@ import {
+   parseAgentUrl,
+   primaryAgent,
+   rememberAgentCert,
++  syncEnvAgents,
+ } from "./agents";
+ import { config } from "./config";
+ import {
+@@ -46,8 +47,10 @@ describe("parseAgentUrl", () => {
+     });
+   });
+ 
+-  test("http:// は誤り (平文では繋がない)", () => {
+-    expect(() => parseAgentUrl("http://tuner-agent:25252")).toThrow("https://");
++  test("http:// も読む (平文のエージェント)", () => {
++    expect(parseAgentUrl("http://tuner-agent:25252").origin).toBe(
++      "http://tuner-agent:25252",
++    );
+   });
+ 
+   test("ホスト名は小文字にそろえる (大文字と小文字だけが違う URL を別のエージェントにしない)", () => {
+@@ -124,6 +127,28 @@ describe("fetchAgent", () => {
+     }
+   });
+ 
++  test("平文 http のエージェントは組まずにそのまま呼ぶ", async () => {
++    let seenPath = "";
++    const server = Bun.serve({
++      port: 0,
++      hostname: "127.0.0.1",
++      fetch(req) {
++        seenPath = new URL(req.url).pathname;
++        return Response.json({ ok: true });
++      },
++    });
++    try {
++      config.agentUrl = `http://127.0.0.1:${server.port}`;
++      syncEnvAgents();
++      const res = await toPrimary("/denpa/tuners");
++      expect(await res.json()).toEqual({ ok: true });
++      expect(seenPath).toBe("/denpa/tuners");
++      expect(savedCert()).toBeNull();
++    } finally {
++      server.stop(true);
++    }
++  });
++
+   test("合言葉が違えば組まない", async () => {
+     const server = serveFakeAgent(() => Response.json({ ok: true }));
+     try {
+@@ -224,8 +249,8 @@ describe("fetchAgent", () => {
+   });
+ 
+   test("書き方の誤りは、呼んだときに返す", async () => {
+-    config.agentUrl = "http://tuner-agent:25252";
+-    await expect(toPrimary("/denpa/tuners")).rejects.toThrow("https://");
++    config.agentUrl = "ftp://tuner-agent:25252";
++    await expect(toPrimary("/denpa/tuners")).rejects.toThrow();
+   });
+ });
+ 
+diff --git a/src/lib/server/agent-client.ts b/src/lib/server/agent-client.ts
+index 3e229fc9..781620f4 100644
+--- a/src/lib/server/agent-client.ts
++++ b/src/lib/server/agent-client.ts
+@@ -318,7 +318,11 @@ export async function fetchAgent(
+   path: string,
+   init: RequestInit = {},
+ ): Promise<Response> {
++  // 平文 http のエージェント (t-agent など TLS を喋らないもの) は組まずに呼ぶ。
++  // 上流の相互 TLS / 合言葉は https のときだけ適用する。
++  const plain = target.origin.startsWith("http://");
+   const attempt = async (): Promise<Response> => {
++    if (plain) return fetch(`${target.origin}${path}`, init);
+     const ca = agentCert(target.id);
+     if (ca === null) throw new NeedsPairing();
+     try {
+@@ -333,7 +337,7 @@ export async function fetchAgent(
+   };
+   try {
+     const res = await attempt();
+-    if (res.status !== 403 || target.pair === null) return res;
++    if (plain || res.status !== 403 || target.pair === null) return res;
+     if (!(await notPaired(res))) return res;
+   } catch (error) {
+     if (!(error instanceof NeedsPairing)) throw error;
+diff --git a/src/lib/server/agents.test.ts b/src/lib/server/agents.test.ts
+index 27b5f107..a81b0b4b 100644
+--- a/src/lib/server/agents.test.ts
++++ b/src/lib/server/agents.test.ts
+@@ -63,14 +63,20 @@ describe("parseAgentUrls", () => {
+     ).toEqual(["x"]);
+   });
+ 
++  test("平文 http も読む (t-agent のように TLS を喋らないエージェントのため)", () => {
++    const targets = parseAgentUrls("https://a:1#pair=x,http://b:2");
++    expect(targets.map((t) => t.origin)).toEqual(["https://a:1", "http://b:2"]);
++    expect(targets.map((t) => t.pair)).toEqual(["x", null]);
++  });
++
+   test("1 つでも読めなければ誤り", () => {
+-    expect(() => parseAgentUrls("https://a:1,http://b:2")).toThrow("https://");
++    expect(() => parseAgentUrls("https://a:1,ftp://b:2")).toThrow();
+   });
+ });
+ 
+ describe("agentSecrets・agentHostnames", () => {
+   test("全部の項目の合言葉とホスト名を返す。読めない項目があっても、ほかの合言葉は伏せる", () => {
+-    config.agentUrl = "https://a:1#pair=one,http://b:2#pair=two";
++    config.agentUrl = "https://a:1#pair=one,ftp://b:2#pair=two";
+     expect(agentSecrets()).toEqual(["one", "two"]);
+     expect(agentHostnames()).toEqual(["a"]);
+   });
+@@ -191,8 +197,8 @@ describe("syncEnvAgents", () => {
+   test("読めない書き方なら行を変えない (保存した証明書を消さない)", () => {
+     config.agentUrl = "https://a:1#pair=x";
+     syncEnvAgents();
+-    config.agentUrl = "https://a:1#pair=x,http://b:2";
+-    expect(() => syncEnvAgents()).toThrow("https://");
++    config.agentUrl = "https://a:1#pair=x,ftp://b:2";
++    expect(() => syncEnvAgents()).toThrow("https:// または http://");
+     expect(rows().map((r) => r.origin)).toEqual(["https://a:1"]);
+   });
+ 
+@@ -274,15 +280,15 @@ describe("syncEnvAgentsOnBoot", () => {
+     const real = console.error;
+     console.error = (...args: unknown[]) => logged.push(...args);
+     try {
+-      config.agentUrl = "https://a:1#pair=x,http://b:2";
++      config.agentUrl = "https://a:1#pair=x,ftp://b:2";
+       expect(() => syncEnvAgentsOnBoot()).not.toThrow();
+     } finally {
+       console.error = real;
+     }
+-    expect(String(logged[0])).toContain("https://");
++    expect(String(logged[0])).toContain("https:// または http://");
+     expect(rows().map((r) => r.origin)).toEqual(["https://a:1"]);
+     // 呼ぶたびに同じ誤りを返す
+-    expect(() => listAgents()).toThrow("https://");
++    expect(() => listAgents()).toThrow("https:// または http://");
+   });
+ });
+ 
+diff --git a/src/lib/server/agents.ts b/src/lib/server/agents.ts
+index d99e5040..413f3718 100644
+--- a/src/lib/server/agents.ts
++++ b/src/lib/server/agents.ts
+@@ -32,14 +32,16 @@ export interface Agent {
+   pair: string | null;
+ }
+ 
+-/** `TUNER_AGENT_URL` の 1 台ぶんを読む。`https://` でなければ誤り */
++/** `TUNER_AGENT_URL` の 1 台ぶんを読む。https / 平文 http を許す */
+ export function parseAgentUrl(raw: string): AgentTarget {
+   const hash = raw.indexOf("#");
+   const base = (hash < 0 ? raw : raw.slice(0, hash)).replace(/\/+$/, "");
+   const fragment = hash < 0 ? "" : raw.slice(hash + 1);
+-  if (!/^https:\/\//i.test(base)) {
++  // このフォークは平文 http も許す。t-agent のような TLS を喋らない
++  // エージェントを繋ぐため (HTTPS のときだけ相互 TLS で組む)。
++  if (!/^https?:\/\//i.test(base)) {
+     throw new Error(
+-      "TUNER_AGENT_URL は https:// で書きます (エージェントとは TLS で繋ぎます。docs/agent.md)",
++      "TUNER_AGENT_URL は https:// または http:// で書きます (docs/agent.md)",
+     );
+   }
+   const url = URL.parse(base);
+diff --git a/src/lib/server/tuner.test.ts b/src/lib/server/tuner.test.ts
+index 1ef12c40..e5d4071c 100644
+--- a/src/lib/server/tuner.test.ts
++++ b/src/lib/server/tuner.test.ts
+@@ -6,8 +6,10 @@ import { join } from "node:path";
+ import { fakeAgentTls, fakeAgentUrl } from "./fake-agent";
+ import { trustFakeAgent } from "./fake-agent-trust";
+ import {
++  type AgentChannel,
+   type AgentTuner,
+   expectTransport,
++  normalizeAgentChannels,
+   openChannelStream,
+   programKey,
+   recordingHolds,
+@@ -29,6 +31,18 @@ describe("局と番組の ID", () => {
+     expect(programKey(4, 151, 1, "BS")).toBe(40015100001);
+   });
+ 
++  test("CS の network_id 7 を 6 に正規化して DT295 と t-agent の局を共用する", () => {
++    const ch: AgentChannel[] = [
++      { type: "CS", channel: "CS04:28736", networkId: 7, transportStreamId: 28736, remoteControlKeyId: null, transport: "ts", services: [] },
++      { type: "CS", channel: "CS02:24608", networkId: 6, transportStreamId: 24608, remoteControlKeyId: null, transport: "ts", services: [] },
++      { type: "BS", channel: "BS01:16400", networkId: 4, transportStreamId: 16400, remoteControlKeyId: null, transport: "ts", services: [] },
++    ];
++    const out = normalizeAgentChannels(ch);
++    expect(out[0]!.networkId).toBe(6);
++    expect(out[1]!.networkId).toBe(6);
++    expect(out[2]!.networkId).toBe(4);  // BS は据え置き
++  });
++
+   test("CATV が再送信する BS の局は、同じ original_network_id と service_id でもアンテナの BS と別の ID になる", () => {
+     const antenna = serviceKey(4, 151, "BS");
+     const cable = serviceKey(4, 151, "CATV");
+diff --git a/src/lib/server/tuner.ts b/src/lib/server/tuner.ts
+index d6bfb5de..032095e0 100644
+--- a/src/lib/server/tuner.ts
++++ b/src/lib/server/tuner.ts
+@@ -249,8 +249,20 @@ function put(agent: Agent, path: string, body: unknown): Promise<Response> {
+ }
+ 
+ /** エージェントの控えのチャンネル */
++/**
++ * エージェントから受け取ったチャンネルを正規化する (denpa-dt295-patches)。
++ * DT295 は CS の network_id を 6 と 7 に分けて返すが、t-agent は 6 に統一している。
++ * 同じ局が `(type, network_id, service_id)` の別キーになると番組一覧が重複するので、
++ * CS の network_id 7 を 6 に揃える。BS / GR は据え置き。
++ */
++export function normalizeAgentChannels(channels: AgentChannel[]): AgentChannel[] {
++  return channels.map((ch) =>
++    ch.type === "CS" && ch.networkId === 7 ? { ...ch, networkId: 6 } : ch,
++  );
++}
++
+ export async function getChannels(agent: Agent): Promise<AgentChannel[]> {
+-  return get(agent, "/denpa/channels", array(AGENT_CHANNEL));
++  return normalizeAgentChannels(await get(agent, "/denpa/channels", array(AGENT_CHANNEL)));
+ }
+ 
+ /**
