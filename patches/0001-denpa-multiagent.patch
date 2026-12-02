@@ -169,6 +169,48 @@ index d99e5040..413f3718 100644
      );
    }
    const url = URL.parse(base);
+diff --git a/src/lib/server/reception.test.ts b/src/lib/server/reception.test.ts
+index d6941eaf..a4143f5e 100644
+--- a/src/lib/server/reception.test.ts
++++ b/src/lib/server/reception.test.ts
+@@ -73,11 +73,18 @@ describe("受信できないと決める", () => {
+     expect(unreceivableChannels(A).size).toBe(0);
+   });
+ 
+-  test("地上波は決めない (スキャンで受信できたものだけが入っている。知らせるだけ)", () => {
++  test("地上波も 2 回続けて受信できなければ決める (フォーク: DT295/t-agent の自動切り替え)", () => {
+     recordReceived(A, "GR", "T16", T0);
+     recordFailed(A, "GR", "T27", T0 + HOUR);
+     recordReceived(A, "GR", "T16", T0 + 2 * HOUR);
+-    expect(recordFailed(A, "GR", "T27", T0 + 3 * HOUR)).toBe(false);
++    expect(recordFailed(A, "GR", "T27", T0 + 3 * HOUR)).toBe(true);
++    expect(unreceivableChannels(A)).toEqual(new Set(["GR:T27"]));
++  });
++
++  test("地上波は同じ周回の失敗は 1 回と数える", () => {
++    recordReceived(A, "GR", "T16", T0);
++    recordFailed(A, "GR", "T27", T0 + HOUR);
++    expect(recordFailed(A, "GR", "T27", T0 + HOUR + 1)).toBe(false);
+     expect(unreceivableChannels(A).size).toBe(0);
+   });
+ 
+diff --git a/src/lib/server/reception.ts b/src/lib/server/reception.ts
+index d92be968..8adb7da9 100644
+--- a/src/lib/server/reception.ts
++++ b/src/lib/server/reception.ts
+@@ -102,8 +102,10 @@ export function recordFailed(
+   const failures = (row?.failures ?? 0) + (recount ? 1 : 0);
+   const since = row?.failing_since ?? at;
+   const others = othersReceived(agent, type, channel, since);
+-  // 外すのは衛星だけ。地上波・CATV・SKY はスキャンで受信できたものだけが入っている (続けて選局できないときは知らせるだけ)
+-  const unreceivable = isSatellite(type) && failures >= MARK_AFTER && others;
++  // フォーク: 地上波も受信不可を記録し、その TS を別のエージェントが受けられるときはそちらへ切り替える
++  // (DT295 は主要局のみ、t-agent はテレビ内の地上波をカバーする構成のため)。CATV・SKY は据え置き。
++  const eligible = isSatellite(type) || type === "GR";
++  const unreceivable = eligible && failures >= MARK_AFTER && others;
+   orm()
+     .insert(channelReception)
+     .values({
 diff --git a/src/lib/server/tuner.test.ts b/src/lib/server/tuner.test.ts
 index 1ef12c40..e5d4071c 100644
 --- a/src/lib/server/tuner.test.ts
@@ -204,7 +246,7 @@ index 1ef12c40..e5d4071c 100644
      const antenna = serviceKey(4, 151, "BS");
      const cable = serviceKey(4, 151, "CATV");
 diff --git a/src/lib/server/tuner.ts b/src/lib/server/tuner.ts
-index d6bfb5de..032095e0 100644
+index 7eccf4c8..1ee01b0f 100644
 --- a/src/lib/server/tuner.ts
 +++ b/src/lib/server/tuner.ts
 @@ -249,8 +249,20 @@ function put(agent: Agent, path: string, body: unknown): Promise<Response> {
