@@ -146,10 +146,10 @@ index 27b5f1072..a81b0b4b7 100644
  });
  
 diff --git a/src/lib/server/agents.ts b/src/lib/server/agents.ts
-index 0ba14573c..c3a129988 100644
+index 17a81332e..f0f60de5e 100644
 --- a/src/lib/server/agents.ts
 +++ b/src/lib/server/agents.ts
-@@ -32,14 +32,16 @@ export interface Agent {
+@@ -33,14 +33,16 @@ export interface Agent {
    pair: string | null;
  }
  
@@ -270,7 +270,7 @@ index 0814b1728..97a2a00d6 100644
      const antenna = serviceKey(4, 151, "BS");
      const cable = serviceKey(4, 151, "CATV");
 diff --git a/src/lib/server/tuner.ts b/src/lib/server/tuner.ts
-index 7b6bbbfb5..132857529 100644
+index 79cf20b15..595513fc7 100644
 --- a/src/lib/server/tuner.ts
 +++ b/src/lib/server/tuner.ts
 @@ -249,8 +249,24 @@ function put(agent: Agent, path: string, body: unknown): Promise<Response> {
